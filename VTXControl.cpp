@@ -10,6 +10,8 @@ const uint8_t sa_powers_dbm[4] = {14 /*25mw*/, 23 /*200mw*/, 27 /*500mw*/, 29 /*
 const uint8_t powers_v1[4] = {7 /*25mw*/, 16 /*200mw*/, 25 /*500mw*/, 40 /*800mw*/}; // coded values for SmartAudio protocol v1
 // Smartaudio v2.1 protocol seems to be not documented (TBS documented just v1 and v2), but defined in ArduPilot
 // v2.1 sends power in dBm, list of supported dBm levels is reported by VTX in settings response
+// v2 VTX can have its own amount of levels (not reported), max level search stops here
+const int sa_v2_max_probe_levels = 8;
 
 // Instantiates the VTX object with the specified parameters
 VTXControl::VTXControl(
@@ -665,6 +667,57 @@ bool VTXControl::setPowerLevel(uint8_t level)
   }
   return false;
 }
+bool VTXControl::setMaxPower()
+{
+  if (vtx_mode == VTXMode::Tramp)
+  {
+    // Tramp VTX reports its max power in 'r' (init) response, request it again if it isn't known yet
+    for (int i = 0; i < _numtries && tramp_max_mw == 0; i++)
+      trampInit();
+    if (tramp_max_mw == 0)
+      return false;
+    return trampSetPowerChecked(tramp_max_mw);
+  }
+  // SmartAudio: we need to know protocol version (and v2.1 power levels) before choosing a level
+  if (!sa_version_known && !sa_updateSettings())
+    return false;
+  if (sa_protocol_version == ProtocolVersion::SMARTAUDIO_SPEC_PROTOCOL_v21)
+  {
+    // v2.1 reports list of dBm levels, so we just pick the highest one
+    int maxLevel = -1;
+    for (int i = 0; i < sa_dbm_levels_count; i++)
+      if (maxLevel == -1 || sa_dbm_levels[i] > sa_dbm_levels[maxLevel])
+        maxLevel = i;
+    return maxLevel != -1 && setPowerLevel(maxLevel);
+  }
+  // v1/v2 don't report levels, so max level is found once (by stepping up) and remembered
+  if (sa_max_level == -1)
+    sa_max_level = sa_findMaxLevel();
+  return sa_max_level != -1 && setPowerLevel(sa_max_level);
+}
+// SmartAudio v1/v2 don't report supported levels, so we go up one level at a time and check
+// by settings response which level VTX really has. First level VTX doesn't accept (ignores or clamps it) ends the search.
+int VTXControl::sa_findMaxLevel()
+{
+  const int limit = sa_protocol_version == ProtocolVersion::SMARTAUDIO_SPEC_PROTOCOL_v1 ? sa_levelsCount() : sa_v2_max_probe_levels;
+  int maxLevel = pwr_Level; // current level is supported for sure (-1 if unknown)
+  for (int level = maxLevel + 1; level < limit; level++)
+  {
+    // some VTXs don't answer to unsupported level, so set power response isn't required, result is checked by settings
+    sa_setPower(level);
+    sa_readResponse();
+    bool updated = false;
+    for (int i = 0; i < _numtries && !updated; i++)
+      updated = sa_getSettings() && sa_readResponse();
+    if (!updated)
+      return -1; // VTX is lost, we can't say which level is max
+    if (pwr_Level != level)
+      break; // VTX didn't accept this level
+    maxLevel = level;
+  }
+  clearErrors(); // errors of unanswered set power requests are expected here
+  return maxLevel;
+}
 bool VTXControl::trampSetPowerChecked(uint16_t pwrmW)
 {
   clearErrors();
@@ -1003,8 +1056,13 @@ bool VTXControl::trampReadResponse()
     {
     case TRAMP_COMMAND_CMD_RF: //'r', Init
     {
-      // we ignore this response, just parse
-      DEBUG("trampReadResponse: Response from Init: do nothing");
+      // payload: [0..1] min freq, [2..3] max freq, [4..5] max power in mW (little-endian, as BetaFlight/ArduPilot read it)
+      const uint8_t *p = frame->payload.buf;
+      const uint16_t minFreq = p[0] | ((uint16_t)p[1] << 8);
+      // Check we're not reading the request (indicated by freq zero)
+      if (minFreq != 0)
+        tramp_max_mw = p[4] | ((uint16_t)p[5] << 8);
+      DEBUG("trampReadResponse: Response from Init: max power (mW)=" + (String)tramp_max_mw);
       break;
     }
     case TRAMP_COMMAND_GET_CONFIG: //'v' //we update data for current settings just sending TRAMP_COMMAND_GET_CONFIG and reading request

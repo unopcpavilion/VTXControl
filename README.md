@@ -17,6 +17,7 @@ No tables of powers/frequencies are needed: frequency is set in MHz and power in
 - `setPowerMw(uint16_t mW)` / `getPowerMw()` - Tramp sends mW as is; SmartAudio converts to the nearest level supported by the protocol version
 - `setPowerDbm(uint8_t dBm)` / `getPowerDbm()` - Tramp converts dBm to mW
 - `setPowerLevel(uint8_t level)` / `getPowerLevel()` - SmartAudio only, raw level: v1/v2 - level index as VTX knows it, v2.1 - index in list of dBm levels reported by VTX
+- `setMaxPower()` - sets the highest power VTX supports, no need to know its levels/mW: Tramp - max mW reported by VTX on init, SmartAudio v2.1 - highest of reported dBm levels, v1/v2 - found by stepping level up until VTX doesn't accept it (once, result is remembered; takes about 2 x responseTimeOut per level)
 - `VTXControl::mwToDbm(mW)` / `VTXControl::dbmToMw(dBm)` - conversion helpers
 
 SmartAudio v1/v2 don't report power in mW, so `setPowerMw`/`getPowerMw` assume the 4 standard TBS levels (25/200/500/800 mW). For v1/v2 VTXs with their own levels (e.g. 1W..10W) use `setPowerLevel`.

@@ -67,6 +67,7 @@ public:
   bool setPowerMw(uint16_t pwrmW);//sets power in mW (SmartAudio: converted to the nearest level supported by protocol version)
   bool setPowerDbm(uint8_t pwrDbm);//sets power in dBm (Tramp: converted to mW)
   bool setPowerLevel(uint8_t level);//SmartAudio only: sets raw power level (v1/v2: level index as VTX knows it, v2.1: index in dBm list reported by VTX)
+  bool setMaxPower();//sets the highest power VTX supports (Tramp: max mW reported by VTX, SmartAudio v2.1: max of dBm list, v1/v2: found by stepping levels up, slow on first call)
   bool updateParameters();
   uint16_t getFrequency() { return cur_freq; }//in MHz, 0 means not updated
   uint16_t getPowerMw() { return pwr_mW; }//0 means not updated/unknown
@@ -95,6 +96,8 @@ private:
   int sa_pit_prev_level = -1;//v2.1 only: power level before entering pitmode
   uint8_t sa_dbm_levels[8];//v2.1 only: power levels in dBm reported by VTX
   uint8_t sa_dbm_levels_count = 0;
+  int sa_max_level = -1;//v1/v2 only: highest level accepted by VTX (found by sa_findMaxLevel), -1 means not found yet
+  uint16_t tramp_max_mw = 0;//max power in mW reported by Tramp VTX in 'r' response, 0 means unknown
   int pwr_Level = -1;//SmartAudio raw power level, -1 means not updated (not requested from VTX)
   uint16_t pwr_mW = 0;//current power in mW, 0 means not updated
   uint8_t pwr_dBm = 0;//current power in dBm, 0 means not updated
@@ -110,6 +113,7 @@ private:
   uint8_t sa_levelToDbm(int level);
   int sa_levelFromDbm(uint8_t pwrDbm);//nearest supported level
   int sa_levelFromV1(uint8_t pwrValue);
+  int sa_findMaxLevel();//v1/v2: steps power up until VTX doesn't accept the level, returns max level or -1
   void sa_setCurrentLevel(int level);
   void setCurrentMw(uint16_t pwrmW);
   void setCurrentDbm(uint8_t pwrDbm);
